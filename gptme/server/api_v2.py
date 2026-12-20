@@ -2861,6 +2861,16 @@ def api_conversation_put(conversation_id: str):
     # A reused id (e.g. a logdir removed outside the server) starts at Ask.
     clear_approval_policy(conversation_id)
 
+    from ..tools import freeze_tool_allowlist_to_names, relative_tool_selector
+
+    # Freeze ``+x``/``-x`` to concrete names before get_toolchain/save so a
+    # create with ``["+read"]`` cannot persist a selector that CLI resume
+    # would re-expand.
+    if relative_tool_selector(request_config.tools):
+        request_config.tools = freeze_tool_allowlist_to_names(
+            request_config.tools, interactive=request_config.interactive
+        )
+
     normalized_tools, forbidden = _resolve_requested_tools(request_config.tools)
     if forbidden:
         shutil.rmtree(logdir, ignore_errors=True)
@@ -4407,16 +4417,21 @@ def api_conversation_config_patch(conversation_id: str):
         # init_tools mutates process-wide state; must run AFTER guards, not before.
         if tool_allowlist is not None:
             try:
-                from ..tools import relative_tool_selector, resolve_tool_allowlist_spec
+                from ..tools import (
+                    freeze_tool_allowlist_to_names,
+                    relative_tool_selector,
+                )
 
                 # Server settings freeze a resolved concrete list so a stored
                 # ``+x``/``-x`` selector cannot reappear on CLI resume.
-                if spec := relative_tool_selector(tool_allowlist):
-                    tool_allowlist, _ = resolve_tool_allowlist_spec(
-                        spec, interactive=True
+                if relative_tool_selector(tool_allowlist):
+                    frozen = freeze_tool_allowlist_to_names(
+                        tool_allowlist, interactive=True
                     )
-                    if isinstance(chat_patch, dict):
-                        chat_patch["tools"] = tool_allowlist
+                    if frozen is not None:
+                        tool_allowlist = frozen
+                        if isinstance(chat_patch, dict):
+                            chat_patch["tools"] = tool_allowlist
                 init_tools(tool_allowlist)
             except ValueError as exc:
                 return flask.jsonify({"error": str(exc)}), 400
