@@ -9282,3 +9282,21 @@ def test_drain_ignores_pending_tools_of_older_epochs(
         with session.step_lock:
             session.generating = False
             session.generating_since = None
+
+
+@pytest.mark.parametrize("method", ["put", "patch"])
+@pytest.mark.parametrize("selector", ["-shell,+browser", "+read,-shell"])
+def test_v2_mixed_relative_tool_prefixes_rejected(client, method, selector):
+    """Raw API selectors must reject the same mixed signs as --tools."""
+    conversation_id = create_conversation(client)["conversation_id"]
+    if method == "put":
+        response = client.put(
+            f"/api/v2/conversations/{conversation_id}-mixed",
+            json={"config": {"chat": {"tools": [selector]}}},
+        )
+    else:
+        response = client.patch(
+            f"/api/v2/conversations/{conversation_id}/config",
+            json={"chat": {"tools": [selector]}},
+        )
+    assert response.status_code == 400, response.get_json()
