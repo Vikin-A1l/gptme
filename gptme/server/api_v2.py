@@ -2850,6 +2850,20 @@ def api_conversation_put(conversation_id: str):
         if mcp_override_error:
             return flask.jsonify({"error": mcp_override_error}), 400
 
+    from ..tools import freeze_tool_allowlist_to_names, relative_tool_selector
+
+    # Freeze ``+x``/``-x`` to concrete names before mkdir/get_toolchain/save so
+    # a create with ``["+read"]`` cannot persist a selector that CLI resume
+    # would re-expand, and an invalid selector (e.g. ``-read-only``) 400s
+    # without leaving a directory that blocks retry.
+    try:
+        if relative_tool_selector(request_config.tools):
+            request_config.tools = freeze_tool_allowlist_to_names(
+                request_config.tools, interactive=request_config.interactive
+            )
+    except ValueError as exc:
+        return flask.jsonify({"error": str(exc)}), 400
+
     # Create the log directory atomically to avoid TOCTOU race
     try:
         logdir.mkdir(parents=True)
@@ -2860,16 +2874,6 @@ def api_conversation_put(conversation_id: str):
         )
     # A reused id (e.g. a logdir removed outside the server) starts at Ask.
     clear_approval_policy(conversation_id)
-
-    from ..tools import freeze_tool_allowlist_to_names, relative_tool_selector
-
-    # Freeze ``+x``/``-x`` to concrete names before get_toolchain/save so a
-    # create with ``["+read"]`` cannot persist a selector that CLI resume
-    # would re-expand.
-    if relative_tool_selector(request_config.tools):
-        request_config.tools = freeze_tool_allowlist_to_names(
-            request_config.tools, interactive=request_config.interactive
-        )
 
     normalized_tools, forbidden = _resolve_requested_tools(request_config.tools)
     if forbidden:
